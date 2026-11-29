@@ -17,6 +17,7 @@ type AkamaiWebSBSDSession struct {
 	scriptURL   string
 	scriptBytes []byte
 	language    string
+	ip          string
 
 	session string
 }
@@ -28,6 +29,20 @@ type akamaiWebSBSDSessionBuilder struct {
 	scriptURL   string
 	scriptBytes []byte
 	language    string
+	ip          string
+}
+
+func (c *Client) SolveAkamaiWebSBSDChallenge(
+	ctx context.Context,
+	userAgent string,
+	scriptURL string,
+	scriptBytes []byte,
+	language string,
+	pageURL string,
+	cookie string,
+) (string, ReportData, error) {
+	session := c.AkamaiWebSBSDSession(userAgent, scriptURL, scriptBytes, language).Create()
+	return session.Sensor(ctx, pageURL, cookie)
 }
 
 // AkamaiWebSBSDSession returns a builder for a new Akamai Web SBSD session.
@@ -39,7 +54,13 @@ func (c *Client) AkamaiWebSBSDSession(userAgent, scriptURL string, scriptBytes [
 		scriptURL:   scriptURL,
 		scriptBytes: scriptBytes,
 		language:    language,
+		ip:          "",
 	}
+}
+
+func (b akamaiWebSBSDSessionBuilder) WithIP(ip string) akamaiWebSBSDSessionBuilder {
+	b.ip = ip
+	return b
 }
 
 func (b akamaiWebSBSDSessionBuilder) Create() *AkamaiWebSBSDSession {
@@ -49,6 +70,7 @@ func (b akamaiWebSBSDSessionBuilder) Create() *AkamaiWebSBSDSession {
 		scriptURL:   b.scriptURL,
 		scriptBytes: b.scriptBytes,
 		language:    b.language,
+		ip:          b.ip,
 	}
 }
 
@@ -65,6 +87,7 @@ func (s *AkamaiWebSBSDSession) Sensor(ctx context.Context, pageURL, cookie strin
 		Language     string `json:"language"`
 		UserAgent    string `json:"userAgent"`
 		Session      string `json:"session,omitempty"`
+		Ip           string `json:"ip,omitempty"`
 	}{
 		PageURL:      pageURL,
 		ScriptURL:    s.scriptURL,
@@ -73,6 +96,7 @@ func (s *AkamaiWebSBSDSession) Sensor(ctx context.Context, pageURL, cookie strin
 		Language:     s.language,
 		UserAgent:    s.userAgent,
 		Session:      s.session,
+		Ip:           s.ip,
 	}
 
 	if s.session == "" {
