@@ -35,20 +35,20 @@ type akamaiBMPIOSSessionBuilder struct {
 	appPackage string
 	appVersion string
 	language   string
+	ip         string
 
-	iosVersion    string
-	minIOSVersion string
-	maxIOSVersion string
-	model         string
-	ip            string
+	iosVersion        string
+	minIOSVersion     string
+	maxIOSVersion     string
+	model             string
+	useFullDevicePool bool
 }
 
 // AkamaiBMPIOSSession returns a builder for a new Akamai BMP iOS session. It
 // does not make an API request and therefore does not accept a context. Complete
-// the builder with Create, which makes the session-initialization request.
-// Creating a session is charged at the normal sensor-generation rate even when
-// the returned session is never used, so it should be created only when the caller
-// intends to generate at least one sensor. First sensor is free.
+// the builder with Create, which makes the session-initialization request. This
+// is the legacy init/sensor flow where the caller fetches the target's challenge
+// itself; see AkamaiBMPIOSSolveSession for the one-call flow.
 func (c *Client) AkamaiBMPIOSSession(bmpVersion, appPackage, appVersion string) akamaiBMPIOSSessionBuilder {
 	return akamaiBMPIOSSessionBuilder{
 		client:     c,
@@ -63,8 +63,8 @@ func (b akamaiBMPIOSSessionBuilder) WithLanguage(language string) akamaiBMPIOSSe
 	return b
 }
 
-// WithIOSVersion restricts device selection to an exact iOS version. It cannot
-// be combined with WithIOSVersionRange.
+// WithIOSVersion restricts device selection to an exact iOS version. It takes
+// precedence over WithIOSVersionRange.
 func (b akamaiBMPIOSSessionBuilder) WithIOSVersion(version string) akamaiBMPIOSSessionBuilder {
 	b.iosVersion = version
 	return b
@@ -72,7 +72,7 @@ func (b akamaiBMPIOSSessionBuilder) WithIOSVersion(version string) akamaiBMPIOSS
 
 // WithIOSVersionRange restricts device selection to an inclusive iOS version
 // range. An empty minimum or maximum leaves that side of the range unbounded.
-// It cannot be combined with WithIOSVersion.
+// It is ignored when WithIOSVersion is supplied.
 func (b akamaiBMPIOSSessionBuilder) WithIOSVersionRange(minimum, maximum string) akamaiBMPIOSSessionBuilder {
 	b.minIOSVersion = minimum
 	b.maxIOSVersion = maximum
@@ -86,16 +86,22 @@ func (b akamaiBMPIOSSessionBuilder) WithModel(model string) akamaiBMPIOSSessionB
 	return b
 }
 
+// WithIP supplies the exit IP Create stores for timezone resolution.
 func (b akamaiBMPIOSSessionBuilder) WithIP(ip string) akamaiBMPIOSSessionBuilder {
 	b.ip = ip
 	return b
 }
 
-// Create makes the charged API request that initializes an Akamai BMP iOS
-// session. The returned session owns the selected device and all opaque sensor
-// state. An initialized but unused session is still charged at the normal
-// sensor-generation rate, so it should be created only when the caller
-// intends to generate at least one sensor. First sensor is free.
+// WithUseFullDevicePool uses the full device pool instead of the curated
+// subset.
+func (b akamaiBMPIOSSessionBuilder) WithUseFullDevicePool(enabled bool) akamaiBMPIOSSessionBuilder {
+	b.useFullDevicePool = enabled
+	return b
+}
+
+// Create makes the API request that initializes an Akamai BMP iOS session. It
+// is not charged. The returned session owns the selected device and all opaque
+// sensor state.
 func (b akamaiBMPIOSSessionBuilder) Create(ctx context.Context) (*AkamaiBMPIOSSession, error) {
 	query := url.Values{}
 	if b.iosVersion != "" {
@@ -112,6 +118,9 @@ func (b akamaiBMPIOSSessionBuilder) Create(ctx context.Context) (*AkamaiBMPIOSSe
 	}
 	if b.ip != "" {
 		query.Set("ip", b.ip)
+	}
+	if b.useFullDevicePool {
+		query.Set("useFullDevicePool", "true")
 	}
 
 	var response struct {
@@ -146,7 +155,8 @@ func (s *AkamaiBMPIOSSession) UDID() string {
 	return s.udid
 }
 
-// StartMillis returns the session's BMP start timestamp in milliseconds.
+// StartMillis returns the session's BMP SDK start timestamp in milliseconds,
+// the starttime of /_sec/sdk_challenge.js.
 func (s *AkamaiBMPIOSSession) StartMillis() int64 {
 	return s.startMillis
 }
@@ -167,8 +177,9 @@ type akamaiBMPIOSSensorBuilder struct {
 	session        *AkamaiBMPIOSSession
 	paramsBytes    []byte
 	dciScriptBytes []byte
-
-	extra map[string]any
+	cfiString      string
+	cprToken       string
+	sts            string
 }
 
 // Sensor returns a builder for one sensor generation.
@@ -179,26 +190,37 @@ func (s *AkamaiBMPIOSSession) Sensor() akamaiBMPIOSSensorBuilder {
 	return akamaiBMPIOSSensorBuilder{session: s}
 }
 
-// WithParams supplies the JSON response from Akamai's /_bm/get_params endpoint
-// as a string
+// WithParamsBytes supplies the JSON response from Akamai's /_bm/get_params
+// endpoint.
 func (b akamaiBMPIOSSensorBuilder) WithParamsBytes(paramsBytes []byte) akamaiBMPIOSSensorBuilder {
 	b.paramsBytes = paramsBytes
 	return b
 }
 
-// WithDCIScript supplies the DCI JavaScript source as a string
+// WithDCIScriptBytes supplies the DCI JavaScript source.
 func (b akamaiBMPIOSSensorBuilder) WithDCIScriptBytes(scriptBytes []byte) akamaiBMPIOSSensorBuilder {
 	b.dciScriptBytes = scriptBytes
 	return b
 }
 
-func (b akamaiBMPIOSSensorBuilder) WithExtra(key string, value any) akamaiBMPIOSSensorBuilder {
-	if b.extra == nil {
-		b.extra = make(map[string]any)
-	}
+// WithCFIString supplies the CFI string the session reports. Once set it is
+// kept for later sensors on the session.
+func (b akamaiBMPIOSSensorBuilder) WithCFIString(cfiString string) akamaiBMPIOSSensorBuilder {
+	b.cfiString = cfiString
+	return b
+}
 
-	b.extra[key] = value
+// WithCPRToken supplies the token from Akamai's /_bm/get_info response. Once
+// set it is kept for later sensors on the session.
+func (b akamaiBMPIOSSensorBuilder) WithCPRToken(cprToken string) akamaiBMPIOSSensorBuilder {
+	b.cprToken = cprToken
+	return b
+}
 
+// WithSTS supplies the sts from Akamai's /_bm/get_info response. Once set it
+// is kept for later sensors on the session.
+func (b akamaiBMPIOSSensorBuilder) WithSTS(sts string) akamaiBMPIOSSensorBuilder {
+	b.sts = sts
 	return b
 }
 
@@ -207,18 +229,28 @@ func (b akamaiBMPIOSSensorBuilder) Generate(ctx context.Context) (string, Report
 	b.session.mu.Lock()
 	defer b.session.mu.Unlock()
 
-	request := map[string]any{
-		"bmpVersion":      b.session.bmpVersion,
-		"appPackage":      b.session.appPackage,
-		"appVersion":      b.session.appVersion,
-		"language":        b.session.language,
-		"dciScriptBase64": base64.StdEncoding.EncodeToString(b.dciScriptBytes),
-		"paramsBase64":    base64.StdEncoding.EncodeToString(b.paramsBytes),
-		"session":         b.session.state,
-	}
-
-	for k, v := range b.extra {
-		request[k] = v
+	request := struct {
+		BmpVersion      string `json:"bmpVersion"`
+		AppPackage      string `json:"appPackage"`
+		AppVersion      string `json:"appVersion"`
+		Language        string `json:"language,omitempty"`
+		ParamsBase64    string `json:"paramsBase64,omitempty"`
+		DciScriptBase64 string `json:"dciScriptBase64,omitempty"`
+		CfiString       string `json:"cfiString,omitempty"`
+		CprToken        string `json:"cprToken,omitempty"`
+		Sts             string `json:"sts,omitempty"`
+		Session         string `json:"session"`
+	}{
+		BmpVersion:      b.session.bmpVersion,
+		AppPackage:      b.session.appPackage,
+		AppVersion:      b.session.appVersion,
+		Language:        b.session.language,
+		ParamsBase64:    base64.StdEncoding.EncodeToString(b.paramsBytes),
+		DciScriptBase64: base64.StdEncoding.EncodeToString(b.dciScriptBytes),
+		CfiString:       b.cfiString,
+		CprToken:        b.cprToken,
+		Sts:             b.sts,
+		Session:         b.session.state,
 	}
 
 	var response struct {

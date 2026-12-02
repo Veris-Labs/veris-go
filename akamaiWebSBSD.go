@@ -22,16 +22,6 @@ type AkamaiWebSBSDSession struct {
 	session string
 }
 
-type akamaiWebSBSDSessionBuilder struct {
-	client *Client
-
-	userAgent   string
-	scriptURL   string
-	scriptBytes []byte
-	language    string
-	ip          string
-}
-
 func (c *Client) SolveAkamaiWebSBSDChallenge(
 	ctx context.Context,
 	userAgent string,
@@ -41,37 +31,25 @@ func (c *Client) SolveAkamaiWebSBSDChallenge(
 	pageURL string,
 	cookie string,
 ) (string, ReportData, error) {
-	session := c.AkamaiWebSBSDSession(userAgent, scriptURL, scriptBytes, language).Create()
-	return session.Sensor(ctx, pageURL, cookie)
+	return c.AkamaiWebSBSDSession(userAgent, scriptURL, scriptBytes, language).Sensor(ctx, pageURL, cookie)
 }
 
-// AkamaiWebSBSDSession returns a builder for a new Akamai Web SBSD session.
-// Complete the builder with Create().
-func (c *Client) AkamaiWebSBSDSession(userAgent, scriptURL string, scriptBytes []byte, language string) akamaiWebSBSDSessionBuilder {
-	return akamaiWebSBSDSessionBuilder{
+// AkamaiWebSBSDSession returns a new Akamai Web SBSD session. It does not make
+// an API request. Configure it with the With methods before the first Sensor.
+// language is the browser's Accept-Language header value.
+func (c *Client) AkamaiWebSBSDSession(userAgent, scriptURL string, scriptBytes []byte, language string) *AkamaiWebSBSDSession {
+	return &AkamaiWebSBSDSession{
 		client:      c,
 		userAgent:   userAgent,
 		scriptURL:   scriptURL,
 		scriptBytes: scriptBytes,
 		language:    language,
-		ip:          "",
 	}
 }
 
-func (b akamaiWebSBSDSessionBuilder) WithIP(ip string) akamaiWebSBSDSessionBuilder {
-	b.ip = ip
-	return b
-}
-
-func (b akamaiWebSBSDSessionBuilder) Create() *AkamaiWebSBSDSession {
-	return &AkamaiWebSBSDSession{
-		client:      b.client,
-		userAgent:   b.userAgent,
-		scriptURL:   b.scriptURL,
-		scriptBytes: b.scriptBytes,
-		language:    b.language,
-		ip:          b.ip,
-	}
+func (s *AkamaiWebSBSDSession) WithIP(ip string) *AkamaiWebSBSDSession {
+	s.ip = ip
+	return s
 }
 
 // Sensor makes one charged Akamai Web SBSD sensor-generation request.
@@ -89,14 +67,13 @@ func (s *AkamaiWebSBSDSession) Sensor(ctx context.Context, pageURL, cookie strin
 		Session      string `json:"session,omitempty"`
 		Ip           string `json:"ip,omitempty"`
 	}{
-		PageURL:      pageURL,
-		ScriptURL:    s.scriptURL,
-		ScriptBase64: base64.StdEncoding.EncodeToString(s.scriptBytes),
-		Cookie:       cookie,
-		Language:     s.language,
-		UserAgent:    s.userAgent,
-		Session:      s.session,
-		Ip:           s.ip,
+		PageURL:   pageURL,
+		ScriptURL: s.scriptURL,
+		Cookie:    cookie,
+		Language:  s.language,
+		UserAgent: s.userAgent,
+		Session:   s.session,
+		Ip:        s.ip,
 	}
 
 	if s.session == "" {

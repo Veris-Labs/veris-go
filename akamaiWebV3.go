@@ -90,21 +90,11 @@ type AkamaiWebV3Session struct {
 	session string
 }
 
-type akamaiWebV3SessionBuilder struct {
-	client *Client
-
-	userAgent   string
-	scriptURL   string
-	scriptBytes []byte
-	language    string
-	ip          string
-}
-
-// AkamaiWebV3Session returns a builder for a new Akamai Web V3 session. It
-// does not make an API request and therefore does not accept a context. Complete
-// the builder with Create().
-func (c *Client) AkamaiWebV3Session(userAgent, scriptURL string, scriptBytes []byte, language string) akamaiWebV3SessionBuilder {
-	return akamaiWebV3SessionBuilder{
+// AkamaiWebV3Session returns a new Akamai Web V3 session. It does not make an
+// API request. Configure it with the With methods before the first Sensor.
+// language is the browser's Accept-Language header value.
+func (c *Client) AkamaiWebV3Session(userAgent, scriptURL string, scriptBytes []byte, language string) *AkamaiWebV3Session {
+	return &AkamaiWebV3Session{
 		client:      c,
 		userAgent:   userAgent,
 		scriptURL:   scriptURL,
@@ -114,20 +104,9 @@ func (c *Client) AkamaiWebV3Session(userAgent, scriptURL string, scriptBytes []b
 }
 
 // WithIP supplies the proxy IPv4
-func (b akamaiWebV3SessionBuilder) WithIP(ip string) akamaiWebV3SessionBuilder {
-	b.ip = ip
-	return b
-}
-
-func (b akamaiWebV3SessionBuilder) Create() *AkamaiWebV3Session {
-	return &AkamaiWebV3Session{
-		client:      b.client,
-		userAgent:   b.userAgent,
-		scriptURL:   b.scriptURL,
-		scriptBytes: b.scriptBytes,
-		language:    b.language,
-		ip:          b.ip,
-	}
+func (s *AkamaiWebV3Session) WithIP(ip string) *AkamaiWebV3Session {
+	s.ip = ip
+	return s
 }
 
 // Sensor() makes one charged Akamai Web V3 sensor-generation request.

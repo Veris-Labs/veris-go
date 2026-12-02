@@ -36,14 +36,57 @@ client := veris.NewClient("veris_apikey")
 
 ## Akamai BMP iOS
 
+There are two flows. `AkamaiBMPIOSSolveSession` is the one-call flow: the API runs
+the launch against the target through your proxy. `AkamaiBMPIOSSession` is the
+legacy init/sensor flow: you fetch `/_bm/get_params` and the challenge yourself
+and post them for each sensor.
+
+### One-call solve
+
+`AkamaiBMPIOSSolveSession` returns the stateful session and does not make a
+request; configure it with the `With` methods before the first `Solve`. Each
+`Solve` makes one charged request and returns the sensor and the report data.
+The proxy is required, also when resuming a session; the device filters apply
+only when no session is supplied.
+
+```go
+session := client.AkamaiBMPIOSSolveSession(
+    "4.2.1",
+    "com.example.app",
+    "1.0.0",
+    "http://user:pass@host:port",
+).
+    WithLanguage("en-US").
+    WithIOSVersionRange("18.0", "27.2")
+
+sensor, reportData, err := session.Solve(ctx)
+if err != nil {
+    return err
+}
+
+cookies := session.Cookies()
+metadata := session.Metadata()
+
+// Same device and launch timings, fresh sensor.
+sensor, reportData, err = session.Solve(ctx)
+```
+
+Only the first `Solve` returns the target's cookies and the device metadata
+(`Name`, `Model`, `IOSVersion`); the session keeps them for `Cookies` and
+`Metadata`. `State` returns the encrypted session state, and `WithSession`
+resumes from it on a new session, without the first solve's cookies and
+metadata.
+
+### Legacy init/sensor flow
+
 `AkamaiBMPIOSSession` returns a builder and does not make a request. `Create`
-makes the initialization request and returns the stateful session. Creating an
-unused session is still charged at the normal sensor-generation rate.
+makes the initialization request and returns the stateful session. The
+initialization request is not charged.
 
 ```go
 session, err := client.AkamaiBMPIOSSession(
     "4.2.0",
-    "com.xyz.app",
+    "com.example.app",
     "1.0.0",
 ).
     WithIOSVersionRange("17.0.0", "18.9.9").
@@ -54,13 +97,19 @@ if err != nil {
 }
 ```
 
+`StartMillis` is the `starttime` of `/_sec/sdk_challenge.js`.
+
 `Sensor` also only returns a builder. `Generate` makes one charged request and,
-on success, automatically advances the session state.
+on success, automatically advances the session state. Post the challenge
+script only when `/_sec/sdk_challenge.js` answered 200 with a body; without it
+the sensor reports a challenge that never completed. `WithCPRToken` and
+`WithSTS` pass the `/_bm/get_info` token and sts, and `WithCFIString` the CFI
+string; each is kept on the session once set.
 
 ```go
 sensor, reportData, err := session.Sensor().
-    WithParams(paramsResponse).
-    WithDCIScript(dciScript).
+    WithParamsBytes(paramsResponse).
+    WithDCIScriptBytes(dciScript).
     Generate(ctx)
 if err != nil {
     return err
@@ -69,19 +118,18 @@ if err != nil {
 
 ## Akamai Web V3
 
-`AkamaiWebV3Session` returns a builder and makes no request. `Create` only
-creates local SDK state; the first `Sensor` call initializes the remote session
-and is the first charged request.
+`AkamaiWebV3Session` returns the session and makes no request; the first
+`Sensor` call initializes the remote session and is the first charged request.
+The last argument is the browser's `Accept-Language` header value.
 
 ```go
 session := client.AkamaiWebV3Session(
     userAgent,
     scriptURL,
     scriptBody,
-    "en-US",
+    "en-US,en;q=0.9",
 ).
-    WithIP(proxyIP).
-    Create()
+    WithIP(proxyIP)
 
 sensor, reportData, err := session.Sensor(ctx, pageURL, abck, bmsz)
 if err != nil {
@@ -94,16 +142,17 @@ opaque encrypted session state on subsequent requests.
 
 ## Akamai Web SBSD
 
-`AkamaiWebSBSDSession` returns a builder and makes no request. `Create` only
-creates local SDK state; each `Sensor` call is a charged request.
+`AkamaiWebSBSDSession` returns the session and makes no request; each `Sensor`
+call is a charged request. The last argument is the browser's `Accept-Language`
+header value.
 
 ```go
 session := client.AkamaiWebSBSDSession(
     userAgent,
     scriptURL,
     scriptBody,
-    "en-US",
-).Create()
+    "en-US,en;q=0.9",
+)
 
 sensor, reportData, err := session.Sensor(ctx, pageURL, bmSo)
 if err != nil {
